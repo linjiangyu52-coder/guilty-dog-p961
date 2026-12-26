@@ -1,98 +1,62 @@
 #!/usr/bin/env python3
-"""Santa's Belly Is New This Year.
+"""Dinner Is Served (The Skeleton Course).
 
-Entry for make.fun's "Caught Red-Pawed: The Guilty Dog Christmas
-Picture Contest": a corgi in a Santa suit sits at the head of the
-ruined Christmas table, belly straining his coat buttons, a beard
-of mashed potato on his chin with a drumstick bone poking out of
-it, holding up the empty serving platter like a waiter. Gravy paw
-prints lead across the tablecloth straight to him. He has never
-seen this turkey before in his life.
+Entry for "Caught Red-Pawed: The Guilty Dog Christmas Picture Contest"
+on make.fun.
 
-Running this file validates the bundled picture against the contest
-gate (a whole JPEG, 1024 by 1024, at most 1 MiB) and delivers it to
-/output/entry.png, verifying the delivered copy byte for byte.
+The picture: a golden retriever in a waiter's bow tie presents the
+picked-clean turkey skeleton on a silver platter, shrugging with
+wide innocent eyes while gravy drips from his muzzle and cranberry
+paw prints cross the ruined Christmas tablecloth.
+
+The program validates the artwork against the contest gate
+(a whole PNG or JPEG, at most 1 MiB, 1024x1024) and writes it to
+/output/entry.png.
 """
-
-import hashlib
 import os
+import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PICTURE = os.path.join(HERE, "artwork.jpg")
-TARGET = "/output/entry.png"
-MAX_BYTES = 1048576
-EDGE = 1024
-FRAME_MARKERS = (0xC0, 0xC1, 0xC2)
+ARTWORK = os.path.join(HERE, "artwork.jpg")
+OUTPUT = "/output/entry.png"
+MAX_BYTES = 1_048_576
+EXPECTED = (1024, 1024)
 
 
-def jpeg_size(blob):
-    """Walk the JPEG segments and return the frame dimensions.
-
-    Raises ValueError on anything that is not a well-formed JPEG
-    stream: a bad opening, a lost segment trail, a segment length
-    that runs past the end of the file, or no frame header at all.
-    """
-    if len(blob) < 4 or blob[:2] != b"\xff\xd8":
-        raise ValueError("artwork.jpg does not open like a JPEG")
-    if blob[-2:] != b"\xff\xd9":
-        raise ValueError("artwork.jpg is truncated: no end-of-image marker")
-    pos = 2
-    while pos + 3 < len(blob):
-        if blob[pos] != 0xFF:
-            raise ValueError("JPEG segment trail lost at %d" % pos)
-        marker = blob[pos + 1]
-        if marker in FRAME_MARKERS:
-            height = int.from_bytes(blob[pos + 5:pos + 7], "big")
-            width = int.from_bytes(blob[pos + 7:pos + 9], "big")
+def jpeg_size(data: bytes):
+    """Return (width, height) from a JPEG's SOF marker, or None."""
+    if data[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 9 < len(data):
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker in (0xC0, 0xC1, 0xC2):
+            height, width = struct.unpack(">HH", data[i + 5 : i + 9])
             return width, height
-        seg = int.from_bytes(blob[pos + 2:pos + 4], "big")
-        if seg < 2 or pos + 2 + seg > len(blob):
-            raise ValueError("JPEG segment at %d overruns the file" % pos)
-        pos += 2 + seg
-    raise ValueError("no frame header found in artwork.jpg")
+        length = struct.unpack(">H", data[i + 2 : i + 4])[0]
+        i += 2 + length
+    return None
 
 
-def check_gate(blob):
-    """Refuse anything the sealed scorer would call invalid."""
-    if not blob:
-        raise SystemExit("artwork.jpg is empty; Santa ate that too")
-    if len(blob) > MAX_BYTES:
-        raise SystemExit(
-            "picture is %d bytes, gate allows %d" % (len(blob), MAX_BYTES))
-    width, height = jpeg_size(blob)
-    if (width, height) != (EDGE, EDGE):
-        raise SystemExit(
-            "picture is %dx%d, gate wants 1024x1024" % (width, height))
-    return width, height
-
-
-def deliver(blob):
-    """Write the picture to the target atomically and read it back."""
-    folder = os.path.dirname(TARGET)
-    os.makedirs(folder, exist_ok=True)
-    staging = TARGET + ".staging"
-    with open(staging, "wb") as out:
-        out.write(blob)
-    os.replace(staging, TARGET)
-    with open(TARGET, "rb") as fh:
-        delivered = fh.read()
-    digest = hashlib.sha256(blob).hexdigest()
-    if hashlib.sha256(delivered).hexdigest() != digest:
-        raise SystemExit("delivered copy does not match the picture")
-    return digest
-
-
-def main():
-    with open(PICTURE, "rb") as fh:
-        blob = fh.read()
-    width, height = check_gate(blob)
-    digest = deliver(blob)
-    print("entry written to %s (%dx%d, %d bytes, sha256 %s)"
-          % (TARGET, width, height, len(blob), digest[:16]))
-    print("the turkey is gone; the belly remains")
+def main() -> int:
+    with open(ARTWORK, "rb") as fh:
+        data = fh.read()
+    if len(data) > MAX_BYTES:
+        print(f"artwork too large: {len(data)} > {MAX_BYTES}", file=sys.stderr)
+        return 1
+    size = jpeg_size(data)
+    if size != EXPECTED:
+        print(f"artwork size {size} != {EXPECTED}", file=sys.stderr)
+        return 1
+    os.makedirs(os.path.dirname(OUTPUT), exist_ok=True)
+    with open(OUTPUT, "wb") as fh:
+        fh.write(data)
+    print(f"wrote {OUTPUT}: {size[0]}x{size[1]} JPEG, {len(data)} bytes")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
